@@ -430,6 +430,24 @@ class Idefics3ProcessorTest(ProcessorTesterMixin, unittest.TestCase):
             self.assertEqual(batch_inputs["input_ids"], [expected_1, padded_expected_2])
             self.assertEqual(batch_inputs["attention_mask"], [[1] * len(expected_1), expected_attention_2])
 
+    @require_torch
+    @require_vision
+    def test_videos_without_video_processor_raise(self):
+        # Idefics3 has no video processor: videos used to be dropped silently, giving text-only inputs
+        processor = self.get_processor()
+        video = np.zeros((4, 32, 32, 3), dtype=np.uint8)
+        with self.assertRaisesRegex(ValueError, "cannot process `videos`"):
+            processor(text="Describe this video.", videos=[video])
+
+        messages = [
+            {
+                "role": "user",
+                "content": [{"type": "video", "video": video}, {"type": "text", "text": "Describe this video."}],
+            }
+        ]
+        with self.assertRaisesRegex(ValueError, "cannot process `videos`"):
+            processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=True, return_dict=True)
+
     @unittest.skip(reason="Cannot remove image_seq_len argument from __call__ without breaking BC.")
     def test_call_arguments_not_in_attributes(self):
         pass

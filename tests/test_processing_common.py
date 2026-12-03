@@ -662,6 +662,15 @@ class ProcessorTesterMixin:
 
         self.assertEqual(processor_from_components.to_dict(), processor_full.to_dict())
 
+    @staticmethod
+    def _drop_unsupported_modalities(processor, inputs_dict):
+        # Processors raise on inputs for a modality they have no sub-processor for
+        supported = {
+            "videos": hasattr(processor, "video_processor"),
+            "audio": processor._audio_processor is not None,
+        }
+        return {k: v for k, v in inputs_dict.items() if supported.get(k, True)}
+
     def test_model_input_names(self):
         processor = self.get_processor()
 
@@ -674,6 +683,7 @@ class ProcessorTesterMixin:
         call_signature = inspect.signature(processor.__call__)
         input_args = [param.name for param in call_signature.parameters.values()]
         inputs_dict = {k: v for k, v in inputs_dict.items() if k in input_args}
+        inputs_dict = self._drop_unsupported_modalities(processor, inputs_dict)
         # Shouldn't sample when input is a decoded video without metadata (fpx/duration/etc.)
         if "videos" in inputs_dict:
             inputs_dict["do_sample_frames"] = False
@@ -1210,6 +1220,7 @@ class ProcessorTesterMixin:
         call_signature = inspect.signature(processor.__call__)
         input_args = [param.name for param in call_signature.parameters.values()]
         inputs_dict = {k: v for k, v in inputs_dict.items() if k in input_args}
+        inputs_dict = self._drop_unsupported_modalities(processor, inputs_dict)
 
         # Sampling frames from a numpy video array can raise on some video processors.
         extra_kwargs = {"do_sample_frames": False} if "videos" in inputs_dict else {}

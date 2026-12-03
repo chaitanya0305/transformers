@@ -851,6 +851,21 @@ class ProcessorMixin(PushToHubMixin):
         if images is None and text is None and videos is None and audio is None:
             raise ValueError(f"You need to provide at least one input to call {self.__class__.__name__}")
 
+        # Without a sub-processor for a modality, `__call__` would drop its inputs and return text-only outputs
+        unsupported = [
+            name
+            for name, value, supported in (
+                ("videos", videos, hasattr(self, "video_processor")),
+                ("audio", audio, self._audio_processor is not None),
+            )
+            if value is not None and not supported
+        ]
+        if unsupported:
+            raise ValueError(
+                f"{self.__class__.__name__} cannot process {' or '.join(f'`{name}`' for name in unsupported)}: "
+                "it has no processor for that modality, so those inputs would be ignored."
+            )
+
         # Check that number of placeholders in text is same as number of mm-data for models
         # that have a special multimodal placeholder token defined
         if text is not None:

@@ -66,6 +66,7 @@ class Phi4MultimodalProcessorTest(ProcessorTesterMixin, unittest.TestCase):
         call_signature = inspect.signature(processor.__call__)
         input_args = [param.name for param in call_signature.parameters.values()]
         inputs_dict = {k: v for k, v in inputs_dict.items() if k in input_args}
+        inputs_dict = self._drop_unsupported_modalities(processor, inputs_dict)
 
         inputs = processor(**inputs_dict, return_tensors="pt")
 

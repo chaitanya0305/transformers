@@ -5729,6 +5729,36 @@ class GenerationIntegrationTests(unittest.TestCase):
                 trust_remote_code=True,
             )
 
+    def test_remote_code_forward_with_past_key_values_keeps_cache(self):
+        """
+        Remote code written before the `past_key_values` -> `cache` rename takes `past_key_values` and catches the
+        rest in `**kwargs`. `generate` must still hand it the cache; otherwise every step silently decodes from an
+        empty cache and greedy outputs diverge from `use_cache=False`.
+        """
+
+        class OldStyleRemoteModel(LlamaForCausalLM):
+            _auto_class = "AutoModelForCausalLM"  # makes `is_remote_code()` true, like code loaded from the Hub
+
+            def forward(self, input_ids=None, attention_mask=None, past_key_values=None, use_cache=None, **kwargs):
+                kwargs.pop("cache", None)  # an unknown kwarg for this code, it ends up unused
+                return super().forward(
+                    input_ids=input_ids,
+                    attention_mask=attention_mask,
+                    cache=past_key_values,
+                    use_cache=use_cache,
+                    **kwargs,
+                )
+
+        torch.manual_seed(0)
+        config = LlamaConfig(num_hidden_layers=2, hidden_size=32, intermediate_size=64, vocab_size=64)
+        model = OldStyleRemoteModel(config).to(torch_device).eval()
+        self.assertTrue(model.is_remote_code())
+        input_ids = torch.randint(3, 64, (1, 8), device=torch_device)
+        kwargs = {"attention_mask": torch.ones_like(input_ids), "max_new_tokens": 10, "do_sample": False}
+        with_cache = model.generate(input_ids, use_cache=True, **kwargs)
+        without_cache = model.generate(input_ids, use_cache=False, **kwargs)
+        self.assertListEqual(with_cache.tolist(), without_cache.tolist())
+
     def test_custom_generate_requires_trust_remote_code(self):
         """Tests that `trust_remote_code` is required when using `custom_generate`"""
         model = AutoModelForCausalLM.from_pretrained(

@@ -821,6 +821,13 @@ class GenerationMixin(ContinuousMixin):
             cache_position = torch.arange(sequence_length, device=input_ids.device) + past_seen_tokens
             model_inputs["cache_position"] = cache_position
 
+        # BC for remote code models only: the cache used to be passed as `past_key_values`. A `forward` that still takes
+        # `past_key_values` and accepts `**kwargs` would otherwise swallow `cache` and silently decode without it
+        if self.is_remote_code() and "cache" in model_inputs:
+            forward_params = inspect.signature(self.forward).parameters
+            if "cache" not in forward_params and "past_key_values" in forward_params:
+                model_inputs["past_key_values"] = model_inputs.pop("cache")
+
         # 6. Move the tensors the forward consumes onto the model device, right before the call.
         # It lets the caller intentionally keep inputs on a different device (e.g. Neuron/TPU) so
         # the generation loop's growing-tensor bookkeeping stays off-device.

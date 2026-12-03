@@ -81,12 +81,13 @@ class SarvamMLAConfig(DeepseekV3Config):
         head_dim = kwargs.pop("head_dim", None)
         if head_dim is not None and head_dim != self.qk_rope_head_dim:
             legacy_keys.append("head_dim")
-        # `deepseek_yarn` is the same as standard YaRN
-        rope_scaling = kwargs.get("rope_scaling") or {}
+        # `deepseek_yarn` is the same as standard YaRN. Older checkpoints store it in `rope_scaling`, newer ones
+        # (e.g. `sarvamai/sarvam-105b-1711`) in `rope_parameters`
+        rope_scaling = kwargs.get("rope_scaling") or self.rope_parameters or {}
         if "deepseek_yarn" in (rope_scaling.get("type"), rope_scaling.get("rope_type")):
-            del kwargs["rope_scaling"]
+            kwargs.pop("rope_scaling", None)
             self.rope_parameters = {k: v for k, v in rope_scaling.items() if k != "type"} | {"rope_type": "yarn"}
-            legacy_keys.append("rope_scaling.type='deepseek_yarn'")
+            legacy_keys.append("rope_type='deepseek_yarn'")
         if legacy_keys:
             logger.warning_once(
                 f"Loading a SarvamMLA config in the deprecated format (found {', '.join(legacy_keys)}). It has been "

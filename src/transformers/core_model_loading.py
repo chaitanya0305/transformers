@@ -769,6 +769,56 @@ class ErnieSplitAndDecoupleTextVisionExperts(ConversionOps):
         return ErnieFuseAndSplitTextVisionExperts(stack_dim=self.stack_dim, concat_dim=self.concat_dim)
 
 
+class ErgoDequantizeExperts(ConversionOps):
+    r"""
+    Dequantizes the routed experts of the MXFP4 (`Amazon-FMR/Ergo`) and MXFP8 (`Amazon-FMR/Ergo-mxfp8`) checkpoints to
+    the dtype of the model param, until these formats can be loaded quantized. These checkpoints store the experts as
+    `(num_experts, out_features, in_features)` with one E8M0 scale `2 ** (scale - 127)` per 32 inputs, as:
+
+    - MXFP4: two E2M1 codes per byte, the even element in the low nibble.
+    - MXFP8: float8 values.
+
+    The dequantized weights are transposed to the `(num_experts, in_features, out_features)` layout of the model and
+    of the BF16 checkpoint. A weight without a scale is passed through.
+    """
+
+    E2M1_VALUES = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0)
+    EXPERTS_PER_CHUNK = 8
+
+    @torch.no_grad()
+    def convert(self, input_dict, source_patterns, target_patterns, model=None, full_layer_name=None, **kwargs):
+        tensors = {key: value[0] if isinstance(value, list) else value for key, value in input_dict.items()}
+        if len(tensors) == 1:
+            return {target_patterns[0]: next(iter(tensors.values()))}
+        weight, scale = (tensors[pattern] for pattern in source_patterns)
+
+        try:
+            dtype = model.get_parameter(full_layer_name).dtype
+        except (AttributeError, TypeError):
+            dtype = torch.bfloat16
+        num_experts, out_features, num_blocks = scale.shape
+        is_mxfp4 = weight.shape[-1] * 2 == num_blocks * 32
+        if is_mxfp4:
+            e2m1_values = torch.tensor(self.E2M1_VALUES, device=weight.device)
+            byte = torch.arange(256, device=weight.device)
+            byte_to_values = torch.stack((e2m1_values[byte & 0xF], e2m1_values[byte >> 4]), dim=-1)
+        output = torch.empty(num_experts, num_blocks * 32, out_features, dtype=dtype, device=weight.device)
+        for start in range(0, num_experts, self.EXPERTS_PER_CHUNK):
+            experts = slice(start, start + self.EXPERTS_PER_CHUNK)
+            block_scale = torch.exp2(scale[experts].float() - 127)
+            if is_mxfp4:
+                values = byte_to_values[weight[experts].long()]
+            else:
+                values = weight[experts].float()
+            values = values.reshape(*block_scale.shape, 32) * block_scale[..., None]
+            output[experts] = values.flatten(-2).transpose(1, 2).to(dtype)
+        return {target_patterns[0]: output}
+
+    @property
+    def reverse_op(self) -> ConversionOps:
+        return self
+
+
 class Inkling2LoopDequantizeExperts(ConversionOps):
     r"""
     Temporary op that dequantizes the NVFP4 and MXFP8 expert weights of the original Inkling2Loop checkpoints to the

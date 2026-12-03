@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 from .core_model_loading import (
     Chunk,
     Concatenate,
+    ErgoDequantizeExperts,
     ErnieFuseAndSplitTextVisionExperts,
     GroupWeightRename,
     Inkling2IndexOffsetWeightRename,
@@ -212,6 +213,22 @@ def _build_checkpoint_conversion_mapping():
                 operations=[Transpose(dim0=0, dim1=1)],
             ),
             WeightRenaming(r"\.feed_forward\.shared_expert_output_norm\.scale", ".mlp.shared_experts.norm.weight"),
+        ],
+        # Added by the MXFP4 and MXFP8 quantizers: `Amazon-FMR/Ergo` and `Amazon-FMR/Ergo-mxfp8` store the routed
+        # experts quantized, with their scales under `*_scale`
+        "ergo_quantized_experts": [
+            WeightRenaming(r"\.feed_forward\.up_proj_scale", ".mlp.experts.up_proj_scale"),
+            WeightRenaming(r"\.feed_forward\.down_proj_scale", ".mlp.experts.down_proj_scale"),
+            WeightConverter(
+                source_patterns=[r"mlp\.experts\.up_proj", r"mlp\.experts\.up_proj_scale"],
+                target_patterns="mlp.experts.up_proj",
+                operations=[ErgoDequantizeExperts()],
+            ),
+            WeightConverter(
+                source_patterns=[r"mlp\.experts\.down_proj", r"mlp\.experts\.down_proj_scale"],
+                target_patterns="mlp.experts.down_proj",
+                operations=[ErgoDequantizeExperts()],
+            ),
         ],
         "hy_v4": [
             # General HC prefix which is dropped

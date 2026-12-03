@@ -165,6 +165,12 @@ class Mxfp4HfQuantizer(HfQuantizer):
     ):
         from ..integrations import replace_with_mxfp4_linear
 
+        if self.pre_quantized and model.config.model_type == "ergo" and not self.quantization_config.dequantize:
+            logger.warning_once(
+                "Ergo's MXFP4 experts can't be run in MXFP4 yet. We will dequantize them to the model's dtype on load."
+            )
+            self.quantization_config.dequantize = True
+
         self.modules_to_not_convert = self.get_modules_to_not_convert(
             model, self.quantization_config.modules_to_not_convert, model._keep_in_fp32_modules
         )
@@ -203,6 +209,13 @@ class Mxfp4HfQuantizer(HfQuantizer):
         "gate_up_proj": ["gate_up_proj_blocks", "gate_up_proj_scales"],
         "down_proj": ["down_proj_blocks", "down_proj_scales"],
     }
+
+    def update_weight_conversions(self, weight_conversions, model):
+        from ..conversion_mapping import get_checkpoint_conversion_mapping
+
+        if model.config.model_type == "ergo":
+            weight_conversions = weight_conversions + get_checkpoint_conversion_mapping("ergo_quantized_experts")
+        return super().update_weight_conversions(weight_conversions, model)
 
     def get_load_operations(self):
         from ..integrations.mxfp4 import Mxfp4Dequantize, Mxfp4Deserialize

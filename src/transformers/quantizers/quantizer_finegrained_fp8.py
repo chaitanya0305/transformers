@@ -117,6 +117,13 @@ class FineGrainedFP8HfQuantizer(HfQuantizer):
     ):
         from ..integrations.finegrained_fp8 import replace_with_fp8_embedding, replace_with_fp8_linear
 
+        if self.pre_quantized and model.config.model_type == "ergo" and not self.quantization_config.dequantize:
+            logger.warning_once(
+                "Ergo's MXFP8 checkpoint only quantizes the routed experts, in a layout that can't be run in FP8 yet. "
+                "We will dequantize them to the model's dtype on load."
+            )
+            self.quantization_config.dequantize = True
+
         self._normalize_modules_to_not_convert(model)
         self.modules_to_not_convert = self.get_modules_to_not_convert(
             model, self.quantization_config.modules_to_not_convert, model._keep_in_fp32_modules
@@ -180,6 +187,7 @@ class FineGrainedFP8HfQuantizer(HfQuantizer):
         return {"dequantize": Fp8Dequantize}
 
     def update_weight_conversions(self, weight_conversions, model):
+        from ..conversion_mapping import get_checkpoint_conversion_mapping
         from ..core_model_loading import WeightRenaming
 
         # Some FP8 checkpoints ship per-block scales under `.scale` (e.g. DeepSeek-V4-Flash) or `.qscale_weight`
@@ -188,7 +196,10 @@ class FineGrainedFP8HfQuantizer(HfQuantizer):
             WeightRenaming(source_patterns=r"^(.+)\.scale", target_patterns=r"\1.weight_scale_inv"),
             WeightRenaming(source_patterns=r"\.qscale_weight", target_patterns=".weight_scale_inv"),
         ]
-        # Inkling2 has params ending with `.scale` which should not be renamed (e.g. `q_norm.scale`)
-        if model.config.model_type.startswith("inkling2"):
+        # Inkling2 and Ergo have params ending with `.scale` which should not be renamed (e.g. `q_norm.scale`,
+        # `post_ffn_residual.scale`)
+        if model.config.model_type.startswith(("inkling2", "ergo")):
             scale_renames = scale_renames[1:]
+        if model.config.model_type == "ergo":
+            weight_conversions = weight_conversions + get_checkpoint_conversion_mapping("ergo_quantized_experts")
         return scale_renames + super().update_weight_conversions(weight_conversions, model)
